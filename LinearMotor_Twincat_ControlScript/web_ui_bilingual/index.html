@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Linear Motor Provider</title>
+    <link rel="stylesheet" href="/ui-bilingual/assets/styles.css">
+  </head>
+  <body>
+    <main class="app">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow" data-i18n="eyebrow">Provider Test Console</p>
+          <h1>Linear Motor Provider</h1>
+        </div>
+        <div class="top-actions">
+          <label class="language-control">
+            <span data-i18n="languageLabel">语言 / Language</span>
+            <select id="languageSelect" aria-label="Language">
+              <option value="zh">中文</option>
+              <option value="en">English</option>
+            </select>
+          </label>
+          <div class="status-pill" id="connectionStatus" data-i18n="disconnected">未连接</div>
+        </div>
+      </header>
+
+      <section class="panel connection-panel">
+        <label><span data-i18n="mode">模式</span>
+          <select id="mode">
+            <option value="sim">sim</option>
+            <option value="live">live</option>
+          </select>
+        </label>
+        <label><span data-i18n="amsNetId">AMS NetId</span>
+          <input id="amsNetId" value="192.168.31.222.1.1">
+        </label>
+        <label><span data-i18n="targetIp">目标 IP</span>
+          <input id="targetIp" placeholder="optional">
+        </label>
+        <label><span data-i18n="adsPort">ADS 端口</span>
+          <input id="adsPort" value="851" type="number">
+        </label>
+        <button id="connectBtn" data-i18n="connect">连接</button>
+        <button id="disconnectBtn" data-i18n="disconnect">断开</button>
+        <button id="healthBtn" data-i18n="health">健康检查</button>
+      </section>
+
+      <section class="workspace">
+        <section class="panel status-panel">
+          <h2 data-i18n="keyStatus">关键状态</h2>
+          <dl class="status-grid">
+            <div><dt data-i18n="state">状态</dt><dd id="stateValue">-</dd></div>
+            <div><dt data-i18n="position">位置</dt><dd id="positionValue">-</dd></div>
+            <div><dt data-i18n="velocity">速度</dt><dd id="velocityValue">-</dd></div>
+            <div><dt data-i18n="homed">已回零</dt><dd id="homedValue">-</dd></div>
+            <div><dt data-i18n="ready">就绪</dt><dd id="readyValue">-</dd></div>
+            <div><dt data-i18n="fault">故障</dt><dd id="faultValue">-</dd></div>
+            <div><dt data-i18n="supervisor">Supervisor</dt><dd id="supervisorValue">-</dd></div>
+            <div><dt data-i18n="motion">运动状态</dt><dd id="motionValue">-</dd></div>
+            <div><dt data-i18n="polarity">极性</dt><dd id="polarityValue">-</dd></div>
+          </dl>
+          <p class="hint" id="guardrailHint">-</p>
+          <p class="command-feedback" id="commandFeedback">Last command: -</p>
+        </section>
+
+        <section class="panel controls-panel">
+          <h2 data-i18n="controls">控制</h2>
+          <div class="form-grid">
+            <label><span data-i18n="velocityInput">运动速度</span><input id="velocity" type="number" value="25" step="0.1"></label>
+            <label><span data-i18n="accelInput">加速度</span><input id="accel" type="number" value="50" step="0.1"></label>
+            <label><span data-i18n="decelInput">减速度</span><input id="decel" type="number" value="50" step="0.1"></label>
+            <label><span data-i18n="stopDecelInput">停止减速度</span><input id="stopDecel" type="number" value="1000" step="0.1"></label>
+            <label><span data-i18n="homeAdoptInput">回零采用坐标</span><input id="homeAdopt" type="number" value="0" step="0.1"></label>
+            <label><span data-i18n="targetInput">目标位置</span><input id="target" type="number" value="10" step="0.1"></label>
+            <label><span data-i18n="distanceInput">相对距离</span><input id="distance" type="number" value="5" step="0.1"></label>
+            <label><span data-i18n="jogVelocityInput">Jog 速度</span><input id="jogVelocity" type="number" value="10" step="0.1"></label>
+            <label class="checkbox-control"><span data-i18n="invertMotionAxis">反转运动轴</span><input id="motionAxisInverted" type="checkbox"></label>
+          </div>
+          <div class="button-grid">
+            <button data-action="systemEnable" data-i18n="systemEnable">系统使能</button>
+            <button data-action="systemDisable" data-i18n="systemDisable">关闭系统使能</button>
+            <button data-action="motionEnable" data-i18n="motionEnable">运动使能</button>
+            <button data-action="motionDisable" data-i18n="motionDisable">关闭运动使能</button>
+            <button data-action="applyProfile" data-i18n="applyProfile">应用参数</button>
+            <button data-action="home" data-i18n="home">回零</button>
+            <button data-action="moveTo" data-i18n="moveTo">绝对运动</button>
+            <button data-action="moveBy" data-i18n="moveBy">相对运动</button>
+            <button data-action="jogNegative" data-i18n="jogNegative">Jog -</button>
+            <button data-action="jogPositive" data-i18n="jogPositive">Jog +</button>
+            <button data-action="stopJog" data-i18n="stopJog">停止 Jog</button>
+            <button data-action="stop" data-i18n="stop">停止</button>
+            <button data-action="recover" data-i18n="recover">恢复</button>
+            <button data-action="diagnostics" data-i18n="diagnostics">抓取 Supervisor 诊断</button>
+          </div>
+        </section>
+      </section>
+
+      <section class="workspace lower">
+        <section class="panel">
+          <h2 data-i18n="snapshot">快照</h2>
+          <pre id="snapshotJson">{}</pre>
+        </section>
+        <section class="panel">
+          <h2 data-i18n="diagnosticsLog">诊断 / API 日志</h2>
+          <pre id="logOutput"></pre>
+        </section>
+      </section>
+    </main>
+    <script src="/ui-bilingual/assets/app.js"></script>
+  </body>
+</html>

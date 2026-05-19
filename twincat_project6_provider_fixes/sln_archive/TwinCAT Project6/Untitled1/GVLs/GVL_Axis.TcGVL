@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <GVL Name="GVL_Axis" Id="{9f3f9db2-770f-4c78-8922-43823d7ff1f0}">
+    <Declaration><![CDATA[{attribute 'qualified_only'}
+VAR_GLOBAL
+    gAxisMotion : AXIS_REF;
+END_VAR]]></Declaration>
+  </GVL>
+</TcPlcObject>

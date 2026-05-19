@@ -1,0 +1,15 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <GVL Name="GVL_PdoIn" Id="{2b401474-5ecf-4560-958e-2b29767d8cf4}">
+    <Declaration><![CDATA[{attribute 'qualified_only'}
+VAR_GLOBAL
+    g_wErrorCode         AT %I* : UINT;   // 603F
+    g_wStatusword        AT %I* : UINT;   // 6041
+    g_nModeDisplay       AT %I* : SINT;   // 6061
+    g_diPositionActual   AT %I* : DINT;   // 6064
+    g_diVelocityActual   AT %I* : DINT;   // 606C
+    g_diFollowingError   AT %I* : DINT;   // 60F4
+    g_dwDigitalInputs    AT %I* : UDINT;  // 60FD
+END_VAR]]></Declaration>
+  </GVL>
+</TcPlcObject>

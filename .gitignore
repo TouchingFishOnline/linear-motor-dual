@@ -1,0 +1,21 @@
+**/__pycache__/
+**/.pytest_cache/
+.superpowers/
+**/runtime_artifacts/
+**/.server.pid
+**/*.log
+*.packtmp.zip
+*.zip
+*.tnzip
+*.pdf
+*.docx
+new/
+v3-2 action timeout/
+_reference_old/
+shenzhou-target/
+step_cn6_ethercat_v0_27_1.xml
+twincat_project6_provider_fixes/restored/
+**/extracted/
+**/_Boot/
+**/_CompileInfo/
+**/_Libraries/

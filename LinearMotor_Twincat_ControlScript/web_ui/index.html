@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Linear Motor Provider</title>
+    <link rel="stylesheet" href="/ui/assets/styles.css">
+  </head>
+  <body>
+    <main class="app">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">Provider Test Console</p>
+          <h1>Linear Motor Provider</h1>
+        </div>
+        <div class="status-pill" id="connectionStatus">Disconnected</div>
+      </header>
+
+      <section class="panel connection-panel">
+        <label>Mode
+          <select id="mode">
+            <option value="sim">sim</option>
+            <option value="live">live</option>
+          </select>
+        </label>
+        <label>AMS NetId
+          <input id="amsNetId" value="192.168.31.222.1.1">
+        </label>
+        <label>Target IP
+          <input id="targetIp" placeholder="optional">
+        </label>
+        <label>ADS Port
+          <input id="adsPort" value="851" type="number">
+        </label>
+        <button id="connectBtn">Connect</button>
+        <button id="disconnectBtn">Disconnect</button>
+        <button id="healthBtn">Health</button>
+      </section>
+
+      <section class="workspace">
+        <section class="panel status-panel">
+          <h2>Key Status</h2>
+          <dl class="status-grid">
+            <div><dt>State</dt><dd id="stateValue">-</dd></div>
+            <div><dt>Position</dt><dd id="positionValue">-</dd></div>
+            <div><dt>Velocity</dt><dd id="velocityValue">-</dd></div>
+            <div><dt>Homed</dt><dd id="homedValue">-</dd></div>
+            <div><dt>Ready</dt><dd id="readyValue">-</dd></div>
+            <div><dt>Fault</dt><dd id="faultValue">-</dd></div>
+            <div><dt>Supervisor</dt><dd id="supervisorValue">-</dd></div>
+            <div><dt>Motion</dt><dd id="motionValue">-</dd></div>
+            <div><dt>Polarity</dt><dd id="polarityValue">normal</dd></div>
+          </dl>
+          <p class="hint" id="guardrailHint">Connect to start.</p>
+          <p class="command-feedback" id="commandFeedback">Last command: -</p>
+        </section>
+
+        <section class="panel controls-panel">
+          <h2>Controls</h2>
+          <div class="form-grid">
+            <label>Velocity <input id="velocity" type="number" value="25" step="0.1"></label>
+            <label>Acceleration <input id="accel" type="number" value="50" step="0.1"></label>
+            <label>Deceleration <input id="decel" type="number" value="50" step="0.1"></label>
+            <label>Stop Decel <input id="stopDecel" type="number" value="1000" step="0.1"></label>
+            <label>Home Adopt <input id="homeAdopt" type="number" value="0" step="0.1"></label>
+            <label>Target <input id="target" type="number" value="10" step="0.1"></label>
+            <label>Distance <input id="distance" type="number" value="5" step="0.1"></label>
+            <label>Jog Velocity <input id="jogVelocity" type="number" value="10" step="0.1"></label>
+            <label class="checkbox-control">Invert Motion Axis <input id="motionAxisInverted" type="checkbox"></label>
+          </div>
+          <div class="button-grid">
+            <button data-action="systemEnable">System Enable</button>
+            <button data-action="systemDisable">System Disable</button>
+            <button data-action="motionEnable">Motion Enable</button>
+            <button data-action="motionDisable">Motion Disable</button>
+            <button data-action="applyProfile">Apply Profile</button>
+            <button data-action="home">Home</button>
+            <button data-action="moveTo">Move To</button>
+            <button data-action="moveBy">Move By</button>
+            <button data-action="jogNegative">Jog -</button>
+            <button data-action="jogPositive">Jog +</button>
+            <button data-action="stopJog">Stop Jog</button>
+            <button data-action="stop">Stop</button>
+            <button data-action="recover">Recover</button>
+            <button data-action="diagnostics">Capture Supervisor Diagnostics</button>
+          </div>
+        </section>
+      </section>
+
+      <section class="workspace lower">
+        <section class="panel">
+          <h2>Snapshot</h2>
+          <pre id="snapshotJson">{}</pre>
+        </section>
+        <section class="panel">
+          <h2>Diagnostics / API Log</h2>
+          <pre id="logOutput"></pre>
+        </section>
+      </section>
+    </main>
+    <script src="/ui/assets/app.js"></script>
+  </body>
+</html>

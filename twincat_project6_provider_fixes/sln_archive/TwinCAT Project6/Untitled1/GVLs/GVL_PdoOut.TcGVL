@@ -1,0 +1,13 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <GVL Name="GVL_PdoOut" Id="{8699aaeb-741f-4f2d-a1c1-084917e6b82c}">
+    <Declaration><![CDATA[{attribute 'qualified_only'}
+VAR_GLOBAL
+    g_wControlword       AT %Q* : UINT;   // 6040
+    g_nModeOfOperation   AT %Q* : SINT;   // 6060
+    g_diTargetPosition   AT %Q* : DINT;   // 607A
+    g_diTargetVelocity   AT %Q* : DINT;   // 60FF
+    g_iTargetTorque      AT %Q* : INT;    // 6071
+END_VAR]]></Declaration>
+  </GVL>
+</TcPlcObject>

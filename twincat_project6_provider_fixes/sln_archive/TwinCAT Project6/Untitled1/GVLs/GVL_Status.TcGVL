@@ -1,0 +1,70 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <GVL Name="GVL_Status" Id="{dd58698d-32c5-4460-b307-83c250ca12b3}">
+    <Declaration><![CDATA[{attribute 'qualified_only'}
+VAR_GLOBAL
+    // HomeMover raw PDO decode.
+    g_wHomeStatuswordRaw : UINT := 0;
+    g_wHomeErrorCode     : UINT := 0;
+    g_nHomeModeDisplay   : SINT := 0;
+    g_diHomePositionActual : DINT := 0;
+    g_diHomeVelocityActual : DINT := 0;
+
+    g_bReadyToSwitchOn   : BOOL := FALSE;
+    g_bSwitchedOn        : BOOL := FALSE;
+    g_bOperationEnabled  : BOOL := FALSE;
+    g_bFault             : BOOL := FALSE;
+    g_bVoltageEnabled    : BOOL := FALSE;
+    g_bWarning           : BOOL := FALSE;
+    g_bRemote            : BOOL := FALSE;
+
+    // HM related bits from HY-CN manual.
+    g_bHomeTargetReached : BOOL := FALSE; // 6041h bit10: stopped / target reached in HM
+    g_bHomeAttained      : BOOL := FALSE; // 6041h bit12
+    g_bHomingError       : BOOL := FALSE; // 6041h bit13
+    g_bHomeFinishedRaw   : BOOL := FALSE; // 6041h bit15, drive-retained/history flag
+    g_bHomeFinished      : BOOL := FALSE; // bit13=0, bit12=1, bit10=1
+
+    // 观测
+    g_bInputBit2         : BOOL := FALSE;
+    g_bHomeSensorDetected : BOOL := FALSE;
+    g_sStatus            : STRING(100) := 'IDLE';
+
+    // Supervisor and interlock status.
+    g_bPermitHomeDriveEnable   : BOOL := FALSE;
+    g_bPermitMotionDriveEnable : BOOL := FALSE;
+    g_bInterlockFault          : BOOL := FALSE;
+    g_bHomeDoneLatched         : BOOL := FALSE;
+    g_bHomeRequestPending      : BOOL := FALSE;
+    g_bHomeCommandIssued       : BOOL := FALSE;
+    g_bHomeCmdLatched          : BOOL := FALSE;
+    g_bMotionPositionAdopted   : BOOL := FALSE;
+    g_bMotionDriveReady        : BOOL := FALSE;
+    g_bMotionBusy              : BOOL := FALSE;
+    g_bMotionError             : BOOL := FALSE;
+    g_nMotionErrorID           : UDINT := 0;
+    g_rMotionActualPosition    : LREAL := 0.0;
+    g_rMotionActualVelocity    : LREAL := 0.0;
+    g_sSupervisorState         : STRING(80) := 'IDLE';
+    g_sMotionStatus            : STRING(80) := 'IDLE';
+    g_nSupervisorFaultCode     : UDINT := 0;
+    g_sSupervisorFaultReason   : STRING(80) := '';
+
+    // Motion FB diagnostics for ADS/API troubleshooting.
+    g_bPowerStatus             : BOOL := FALSE;
+    g_bStopBusy                : BOOL := FALSE;
+    g_bStopActive              : BOOL := FALSE;
+    g_bMoveAbsBusy             : BOOL := FALSE;
+    g_bMoveVelBusy             : BOOL := FALSE;
+    g_bMoveVelActive           : BOOL := FALSE;
+    g_bSetPositionBusy         : BOOL := FALSE;
+    g_bAxisError               : BOOL := FALSE;
+    g_nPowerErrorID            : UDINT := 0;
+    g_nStopErrorID             : UDINT := 0;
+    g_nMoveAbsErrorID          : UDINT := 0;
+    g_nMoveVelErrorID          : UDINT := 0;
+    g_nSetPositionErrorID      : UDINT := 0;
+    g_nAxisErrorID             : UDINT := 0;
+END_VAR]]></Declaration>
+  </GVL>
+</TcPlcObject>

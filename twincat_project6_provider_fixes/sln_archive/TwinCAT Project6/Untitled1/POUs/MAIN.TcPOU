@@ -1,0 +1,546 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="MAIN" Id="{a93baf0f-7782-4f71-ace1-15e83f71be13}">
+    <Declaration><![CDATA[PROGRAM MAIN
+VAR
+    // Edge and pulse handling.
+    rtFaultReset : R_TRIG;
+    rtHomeStart  : R_TRIG;
+    rtAdoptHome  : R_TRIG;
+    rtMoveAbs    : R_TRIG;
+    rtAdoptZero  : R_TRIG;
+    tpFaultReset : TP;
+    tonStateTimeout : TON;
+    bHomeCmdLatched : BOOL := FALSE;
+
+    // Supervisor state.
+    nState : INT := 0;
+    nLastState : INT := -1;
+    tStateTimeout : TIME := T#0MS;
+    bPermitHomeDriveEnable : BOOL := FALSE;
+    bPermitMotionDriveEnable : BOOL := FALSE;
+    bHomeDoneLatched : BOOL := FALSE;
+    bHomeCommandIssued : BOOL := FALSE;
+    bHomeRequestPending : BOOL := FALSE;
+    bMotionPositionAdopted : BOOL := FALSE;
+    bInterlockOk : BOOL := TRUE;
+    bMotionStopRequested : BOOL := FALSE;
+    nSupervisorFaultCode : UDINT := 0;
+    sSupervisorFaultReason : STRING(80) := '';
+
+    // Drive_MotionMover NC function blocks.
+    fbPower : MC_Power;
+    fbReset : MC_Reset;
+    fbStop : MC_Stop;
+    fbMoveAbs : MC_MoveAbsolute;
+    fbMoveVel : MC_MoveVelocity;
+    fbSetPosition : MC_SetPosition;
+
+    bPowerStatus : BOOL := FALSE;
+    bPowerError : BOOL := FALSE;
+    nPowerErrorID : UDINT := 0;
+    bResetDone : BOOL := FALSE;
+    bResetError : BOOL := FALSE;
+    nResetErrorID : UDINT := 0;
+    bStopDone : BOOL := FALSE;
+    bStopBusy : BOOL := FALSE;
+    bStopActive : BOOL := FALSE;
+    bStopError : BOOL := FALSE;
+    nStopErrorID : UDINT := 0;
+    bMoveAbsDone : BOOL := FALSE;
+    bMoveAbsBusy : BOOL := FALSE;
+    bMoveAbsError : BOOL := FALSE;
+    nMoveAbsErrorID : UDINT := 0;
+    bMoveVelBusy : BOOL := FALSE;
+    bMoveVelActive : BOOL := FALSE;
+    bMoveVelError : BOOL := FALSE;
+    nMoveVelErrorID : UDINT := 0;
+    bSetPositionDone : BOOL := FALSE;
+    bSetPositionBusy : BOOL := FALSE;
+    bSetPositionError : BOOL := FALSE;
+    nSetPositionErrorID : UDINT := 0;
+    bAxisError : BOOL := FALSE;
+    nAxisErrorID : UDINT := 0;
+    bJogRequestActive : BOOL := FALSE;
+    eJogDirection : MC_Direction := MC_Positive_Direction;
+END_VAR
+]]>
+    </Declaration>
+    <Implementation>
+      <ST><![CDATA[
+// --------------------------------------------------
+// Drive_HomeMover native homing + Drive_MotionMover NC motion.
+// HomeMover uses CiA402 Homing mode through PDO-bound PLC variables.
+// MotionMover is owned by the NC axis.
+// The supervisor enforces exclusive permits before either drive can enable.
+// --------------------------------------------------
+
+// --------------------------------------------------
+// 1) Inputs and status decode
+// --------------------------------------------------
+GVL_Status.g_wHomeStatuswordRaw := GVL_PdoIn.g_wStatusword;
+GVL_Status.g_wHomeErrorCode := GVL_PdoIn.g_wErrorCode;
+GVL_Status.g_nHomeModeDisplay := GVL_PdoIn.g_nModeDisplay;
+GVL_Status.g_diHomePositionActual := GVL_PdoIn.g_diPositionActual;
+GVL_Status.g_diHomeVelocityActual := GVL_PdoIn.g_diVelocityActual;
+
+GVL_Status.g_bReadyToSwitchOn  := (GVL_PdoIn.g_wStatusword AND 16#0001) <> 0;
+GVL_Status.g_bSwitchedOn       := (GVL_PdoIn.g_wStatusword AND 16#0002) <> 0;
+GVL_Status.g_bOperationEnabled := (GVL_PdoIn.g_wStatusword AND 16#0004) <> 0;
+GVL_Status.g_bFault            := (GVL_PdoIn.g_wStatusword AND 16#0008) <> 0;
+GVL_Status.g_bVoltageEnabled   := (GVL_PdoIn.g_wStatusword AND 16#0010) <> 0;
+GVL_Status.g_bWarning          := (GVL_PdoIn.g_wStatusword AND 16#0080) <> 0;
+GVL_Status.g_bRemote           := (GVL_PdoIn.g_wStatusword AND 16#0200) <> 0;
+GVL_Status.g_bHomeTargetReached := (GVL_PdoIn.g_wStatusword AND 16#0400) <> 0;
+GVL_Status.g_bHomeAttained     := (GVL_PdoIn.g_wStatusword AND 16#1000) <> 0;
+GVL_Status.g_bHomingError      := (GVL_PdoIn.g_wStatusword AND 16#2000) <> 0;
+GVL_Status.g_bHomeFinishedRaw  := (GVL_PdoIn.g_wStatusword AND 16#8000) <> 0;
+GVL_Status.g_bHomeFinished     := GVL_Status.g_bHomeAttained
+                                  AND GVL_Status.g_bHomeTargetReached
+                                  AND NOT GVL_Status.g_bHomingError;
+GVL_Status.g_bInputBit2        := (GVL_PdoIn.g_dwDigitalInputs AND 16#00000004) <> 0;
+GVL_Status.g_bHomeSensorDetected := GVL_Status.g_bInputBit2;
+
+GVL_Status.g_rMotionActualPosition := GVL_Axis.gAxisMotion.NcToPlc.ActPos;
+GVL_Status.g_rMotionActualVelocity := GVL_Axis.gAxisMotion.NcToPlc.ActVelo;
+bAxisError := GVL_Axis.gAxisMotion.NcToPlc.ErrorCode <> 0;
+nAxisErrorID := GVL_Axis.gAxisMotion.NcToPlc.ErrorCode;
+
+rtFaultReset(CLK := GVL_Control.g_bReqFaultReset);
+rtHomeStart(CLK := GVL_Control.g_bReqHome);
+rtAdoptHome(CLK := GVL_Control.g_bReqAdoptHome);
+rtMoveAbs(CLK := GVL_Control.g_bReqMoveAbs);
+tpFaultReset(IN := rtFaultReset.Q, PT := T#200MS);
+
+// --------------------------------------------------
+// 2) Supervisor state machine and exclusive permits
+// --------------------------------------------------
+IF GVL_Control.g_bReqSystemEnable AND rtHomeStart.Q THEN
+    bHomeRequestPending := TRUE;
+    bHomeCommandIssued := FALSE;
+END_IF;
+
+IF NOT GVL_Control.g_bReqSystemEnable THEN
+    nState := 0;
+    bHomeRequestPending := FALSE;
+    bHomeDoneLatched := FALSE;
+    bHomeCommandIssued := FALSE;
+    bMotionPositionAdopted := FALSE;
+END_IF;
+
+IF GVL_Control.g_bReqStop THEN
+    nState := 0;
+    bHomeRequestPending := FALSE;
+    bHomeCommandIssued := FALSE;
+END_IF;
+
+IF rtFaultReset.Q THEN
+    bHomeRequestPending := FALSE;
+    bHomeCommandIssued := FALSE;
+END_IF;
+
+IF nState <> 900 THEN
+    nSupervisorFaultCode := 0;
+    sSupervisorFaultReason := '';
+END_IF;
+
+IF GVL_Control.g_bReqSystemEnable
+   AND rtAdoptHome.Q
+   AND (GVL_Status.g_bHomeFinished OR (GVL_Status.g_bHomeFinishedRaw AND GVL_Status.g_bHomeTargetReached))
+   AND NOT GVL_Status.g_bFault
+   AND NOT GVL_Status.g_bHomingError
+   AND ABS(GVL_Status.g_diHomeVelocityActual) <= 1 THEN
+    bHomeRequestPending := FALSE;
+    bHomeDoneLatched := TRUE;
+    bHomeCommandIssued := FALSE;
+END_IF;
+
+IF GVL_Status.g_bOperationEnabled AND bPowerStatus THEN
+    nState := 900;
+    nSupervisorFaultCode := 100;
+    sSupervisorFaultReason := 'FAULT_BOTH_DRIVES_ENABLED';
+END_IF;
+
+CASE nState OF
+    0: // IDLE
+        bPermitHomeDriveEnable := FALSE;
+        bPermitMotionDriveEnable := FALSE;
+        IF GVL_Control.g_bReqSystemEnable AND bHomeRequestPending THEN
+            nState := 10;
+        ELSIF GVL_Control.g_bReqSystemEnable AND GVL_Control.g_bReqMotionEnable AND bHomeDoneLatched THEN
+            nState := 40;
+        END_IF;
+
+    10: // HOME_PREPARE: MotionMover must be off before HomeMover enables.
+        bPermitHomeDriveEnable := FALSE;
+        bPermitMotionDriveEnable := FALSE;
+        bHomeCommandIssued := FALSE;
+        bMotionPositionAdopted := FALSE;
+        IF NOT bPowerStatus THEN
+            nState := 20;
+        END_IF;
+
+    20: // HOMING_WITH_HOME_DRIVE
+        bPermitHomeDriveEnable := TRUE;
+        bPermitMotionDriveEnable := FALSE;
+        IF GVL_Status.g_bFault THEN
+            nState := 900;
+            nSupervisorFaultCode := 210;
+            sSupervisorFaultReason := 'FAULT_HOME_DRIVE';
+        ELSIF GVL_Status.g_bHomingError THEN
+            nState := 900;
+            nSupervisorFaultCode := 211;
+            sSupervisorFaultReason := 'FAULT_HOME_HOMING_ERROR';
+        ELSIF bHomeCommandIssued AND GVL_Status.g_bHomeFinished THEN
+            bHomeDoneLatched := TRUE;
+            nState := 30;
+        END_IF;
+
+    30: // HOME_DONE_DISABLE_HOME_DRIVE
+        bPermitHomeDriveEnable := FALSE;
+        bPermitMotionDriveEnable := FALSE;
+        IF NOT GVL_Status.g_bOperationEnabled THEN
+            nState := 40;
+        END_IF;
+
+    40: // MOTION_PREPARE
+        bPermitHomeDriveEnable := FALSE;
+        bPermitMotionDriveEnable := TRUE;
+        IF bPowerStatus THEN
+            IF bMotionPositionAdopted THEN
+                nState := 60;
+            ELSE
+                nState := 50;
+            END_IF;
+        END_IF;
+
+    50: // MOTION_ZERO_ADOPT
+        bPermitHomeDriveEnable := FALSE;
+        bPermitMotionDriveEnable := TRUE;
+        IF bMotionPositionAdopted THEN
+            nState := 60;
+        ELSIF bSetPositionDone THEN
+            bMotionPositionAdopted := TRUE;
+            nState := 60;
+        ELSIF bSetPositionError THEN
+            nState := 900;
+            nSupervisorFaultCode := 510;
+            sSupervisorFaultReason := 'FAULT_SET_POSITION_ERROR';
+        END_IF;
+
+    60: // MOTION_READY
+        bPermitHomeDriveEnable := FALSE;
+        bPermitMotionDriveEnable := TRUE;
+        IF NOT GVL_Control.g_bReqMotionEnable THEN
+            nState := 0;
+        ELSIF bHomeRequestPending THEN
+            nState := 10;
+        END_IF;
+
+    900: // FAULT
+        bPermitHomeDriveEnable := FALSE;
+        bPermitMotionDriveEnable := FALSE;
+ELSE
+    nState := 900;
+END_CASE;
+
+bInterlockOk := NOT (bPermitHomeDriveEnable AND bPermitMotionDriveEnable);
+IF NOT bInterlockOk THEN
+    nState := 900;
+    nSupervisorFaultCode := 110;
+    sSupervisorFaultReason := 'FAULT_INTERLOCK';
+END_IF;
+
+IF nState <> nLastState THEN
+    nLastState := nState;
+    tonStateTimeout(IN := FALSE, PT := T#1MS);
+END_IF;
+
+CASE nState OF
+    10: tStateTimeout := T#3S;
+    20: tStateTimeout := T#60S;
+    30: tStateTimeout := T#3S;
+    40: tStateTimeout := T#5S;
+    50: tStateTimeout := T#3S;
+ELSE
+    tStateTimeout := T#0MS;
+END_CASE;
+
+tonStateTimeout(IN := tStateTimeout > T#0MS, PT := tStateTimeout);
+IF tonStateTimeout.Q THEN
+    CASE nState OF
+        10:
+            nSupervisorFaultCode := 201;
+            sSupervisorFaultReason := 'FAULT_HOME_PREPARE_TIMEOUT';
+        20:
+            nSupervisorFaultCode := 202;
+            sSupervisorFaultReason := 'FAULT_HOME_TIMEOUT';
+        30:
+            nSupervisorFaultCode := 203;
+            sSupervisorFaultReason := 'FAULT_HOME_DISABLE_TIMEOUT';
+        40:
+            nSupervisorFaultCode := 401;
+            sSupervisorFaultReason := 'FAULT_MOTION_PREPARE_TIMEOUT';
+        50:
+            nSupervisorFaultCode := 501;
+            sSupervisorFaultReason := 'FAULT_SET_POSITION_TIMEOUT';
+    ELSE
+        nSupervisorFaultCode := 999;
+        sSupervisorFaultReason := 'FAULT_UNKNOWN_TIMEOUT';
+    END_CASE;
+    nState := 900;
+END_IF;
+
+IF nState = 900 THEN
+    bHomeRequestPending := FALSE;
+END_IF;
+
+// --------------------------------------------------
+// 3) Drive_HomeMover direct PDO outputs
+// --------------------------------------------------
+GVL_PdoOut.g_diTargetPosition := 0;
+GVL_PdoOut.g_diTargetVelocity := 0;
+GVL_PdoOut.g_iTargetTorque := 0;
+
+IF bPermitHomeDriveEnable THEN
+    GVL_PdoOut.g_nModeOfOperation := 6;
+ELSE
+    GVL_PdoOut.g_nModeOfOperation := 0;
+END_IF;
+
+IF bPermitHomeDriveEnable
+   AND GVL_Status.g_bOperationEnabled
+   AND bHomeRequestPending
+   AND NOT bHomeCmdLatched
+   AND NOT GVL_Status.g_bHomingError THEN
+    bHomeCmdLatched := TRUE;
+    bHomeCommandIssued := TRUE;
+    bHomeRequestPending := FALSE;
+END_IF;
+
+IF GVL_Status.g_bHomeAttained
+   OR GVL_Status.g_bHomingError
+   OR GVL_Status.g_bHomeFinished
+   OR NOT bPermitHomeDriveEnable
+   OR tpFaultReset.Q THEN
+    bHomeCmdLatched := FALSE;
+END_IF;
+
+IF tpFaultReset.Q THEN
+    GVL_PdoOut.g_wControlword := 16#0080;
+ELSIF NOT bPermitHomeDriveEnable THEN
+    GVL_PdoOut.g_wControlword := 16#0000;
+ELSE
+    IF GVL_Status.g_bFault THEN
+        GVL_PdoOut.g_wControlword := 16#0006;
+    ELSIF NOT GVL_Status.g_bReadyToSwitchOn
+          AND NOT GVL_Status.g_bSwitchedOn
+          AND NOT GVL_Status.g_bOperationEnabled THEN
+        GVL_PdoOut.g_wControlword := 16#0006;
+    ELSIF GVL_Status.g_bReadyToSwitchOn
+          AND NOT GVL_Status.g_bSwitchedOn THEN
+        GVL_PdoOut.g_wControlword := 16#0007;
+    ELSIF GVL_Status.g_bReadyToSwitchOn
+          AND GVL_Status.g_bSwitchedOn
+          AND NOT GVL_Status.g_bOperationEnabled THEN
+        GVL_PdoOut.g_wControlword := 16#000F;
+    ELSE
+        IF bHomeCmdLatched THEN
+            GVL_PdoOut.g_wControlword := 16#001F;
+        ELSE
+            GVL_PdoOut.g_wControlword := 16#000F;
+        END_IF;
+    END_IF;
+END_IF;
+
+// --------------------------------------------------
+// 4) Drive_MotionMover NC motion
+// --------------------------------------------------
+fbPower(
+    Axis := GVL_Axis.gAxisMotion,
+    Enable := bPermitMotionDriveEnable,
+    Enable_Positive := TRUE,
+    Enable_Negative := TRUE,
+    Status => bPowerStatus,
+    Error => bPowerError,
+    ErrorID => nPowerErrorID
+);
+
+fbReset(
+    Axis := GVL_Axis.gAxisMotion,
+    Execute := rtFaultReset.Q,
+    Done => bResetDone,
+    Error => bResetError,
+    ErrorID => nResetErrorID
+);
+
+bJogRequestActive := GVL_Control.g_bReqJogPositive XOR GVL_Control.g_bReqJogNegative;
+bMotionStopRequested := GVL_Control.g_bReqStop
+                        OR (bMoveVelActive AND NOT bJogRequestActive)
+                        OR ((bMoveAbsBusy OR bMoveVelBusy OR bMoveVelActive) AND NOT bPermitMotionDriveEnable);
+
+fbStop(
+    Axis := GVL_Axis.gAxisMotion,
+    Execute := bMotionStopRequested,
+    Deceleration := GVL_Control.g_rStopDeceleration,
+    Jerk := 0.0,
+    Done => bStopDone,
+    Busy => bStopBusy,
+    Active => bStopActive,
+    Error => bStopError,
+    ErrorID => nStopErrorID
+);
+
+rtAdoptZero(CLK := (nState = 50) AND bPowerStatus AND NOT bMotionPositionAdopted);
+fbSetPosition(
+    Axis := GVL_Axis.gAxisMotion,
+    Execute := rtAdoptZero.Q,
+    Position := GVL_Control.g_rHomeAdoptPosition,
+    Mode := FALSE,
+    Done => bSetPositionDone,
+    Busy => bSetPositionBusy,
+    Error => bSetPositionError,
+    ErrorID => nSetPositionErrorID
+);
+
+IF GVL_Control.g_bReqJogPositive AND NOT GVL_Control.g_bReqJogNegative THEN
+    eJogDirection := MC_Positive_Direction;
+ELSIF GVL_Control.g_bReqJogNegative AND NOT GVL_Control.g_bReqJogPositive THEN
+    eJogDirection := MC_Negative_Direction;
+END_IF;
+
+fbMoveAbs(
+    Axis := GVL_Axis.gAxisMotion,
+    Execute := rtMoveAbs.Q
+               AND (nState = 60)
+               AND bMotionPositionAdopted
+               AND NOT bStopActive
+               AND NOT bMoveVelActive,
+    Position := GVL_Control.g_rTargetPosition,
+    Velocity := GVL_Control.g_rMoveVelocity,
+    Acceleration := GVL_Control.g_rAcceleration,
+    Deceleration := GVL_Control.g_rDeceleration,
+    Done => bMoveAbsDone,
+    Busy => bMoveAbsBusy,
+    Error => bMoveAbsError,
+    ErrorID => nMoveAbsErrorID
+);
+
+fbMoveVel(
+    Axis := GVL_Axis.gAxisMotion,
+    Execute := bJogRequestActive
+               AND (nState = 60)
+               AND bMotionPositionAdopted
+               AND NOT bStopActive
+               AND NOT bMoveAbsBusy,
+    Velocity := GVL_Control.g_rJogVelocity,
+    Acceleration := GVL_Control.g_rAcceleration,
+    Deceleration := GVL_Control.g_rDeceleration,
+    Direction := eJogDirection,
+    Busy => bMoveVelBusy,
+    Active => bMoveVelActive,
+    Error => bMoveVelError,
+    ErrorID => nMoveVelErrorID
+);
+
+// --------------------------------------------------
+// 5) Published status
+// --------------------------------------------------
+GVL_Status.g_bPermitHomeDriveEnable := bPermitHomeDriveEnable;
+GVL_Status.g_bPermitMotionDriveEnable := bPermitMotionDriveEnable;
+GVL_Status.g_bInterlockFault := NOT bInterlockOk OR (nState = 900);
+GVL_Status.g_bHomeDoneLatched := bHomeDoneLatched;
+GVL_Status.g_bHomeRequestPending := bHomeRequestPending;
+GVL_Status.g_bHomeCommandIssued := bHomeCommandIssued;
+GVL_Status.g_bHomeCmdLatched := bHomeCmdLatched;
+GVL_Status.g_bMotionPositionAdopted := bMotionPositionAdopted;
+GVL_Status.g_bMotionDriveReady := bPowerStatus;
+GVL_Status.g_bMotionBusy := bStopBusy OR bStopActive OR bMoveAbsBusy OR bMoveVelBusy OR bMoveVelActive OR bSetPositionBusy;
+GVL_Status.g_bMotionError := bPowerError OR bResetError OR bStopError OR bMoveAbsError OR bMoveVelError OR bSetPositionError OR bAxisError;
+GVL_Status.g_nSupervisorFaultCode := nSupervisorFaultCode;
+GVL_Status.g_sSupervisorFaultReason := sSupervisorFaultReason;
+
+GVL_Status.g_bPowerStatus := bPowerStatus;
+GVL_Status.g_bStopBusy := bStopBusy;
+GVL_Status.g_bStopActive := bStopActive;
+GVL_Status.g_bMoveAbsBusy := bMoveAbsBusy;
+GVL_Status.g_bMoveVelBusy := bMoveVelBusy;
+GVL_Status.g_bMoveVelActive := bMoveVelActive;
+GVL_Status.g_bSetPositionBusy := bSetPositionBusy;
+GVL_Status.g_bAxisError := bAxisError;
+GVL_Status.g_nPowerErrorID := nPowerErrorID;
+GVL_Status.g_nStopErrorID := nStopErrorID;
+GVL_Status.g_nMoveAbsErrorID := nMoveAbsErrorID;
+GVL_Status.g_nMoveVelErrorID := nMoveVelErrorID;
+GVL_Status.g_nSetPositionErrorID := nSetPositionErrorID;
+GVL_Status.g_nAxisErrorID := nAxisErrorID;
+
+IF bPowerError THEN
+    GVL_Status.g_nMotionErrorID := nPowerErrorID;
+ELSIF bResetError THEN
+    GVL_Status.g_nMotionErrorID := nResetErrorID;
+ELSIF bStopError THEN
+    GVL_Status.g_nMotionErrorID := nStopErrorID;
+ELSIF bMoveAbsError THEN
+    GVL_Status.g_nMotionErrorID := nMoveAbsErrorID;
+ELSIF bMoveVelError THEN
+    GVL_Status.g_nMotionErrorID := nMoveVelErrorID;
+ELSIF bSetPositionError THEN
+    GVL_Status.g_nMotionErrorID := nSetPositionErrorID;
+ELSIF bAxisError THEN
+    GVL_Status.g_nMotionErrorID := nAxisErrorID;
+ELSE
+    GVL_Status.g_nMotionErrorID := 0;
+END_IF;
+
+CASE nState OF
+    0: GVL_Status.g_sSupervisorState := 'IDLE';
+    10: GVL_Status.g_sSupervisorState := 'HOME_PREPARE';
+    20: GVL_Status.g_sSupervisorState := 'HOMING_WITH_HOME_DRIVE';
+    30: GVL_Status.g_sSupervisorState := 'HOME_DONE_DISABLE_HOME_DRIVE';
+    40: GVL_Status.g_sSupervisorState := 'MOTION_PREPARE';
+    50: GVL_Status.g_sSupervisorState := 'MOTION_ZERO_ADOPT';
+    60: GVL_Status.g_sSupervisorState := 'MOTION_READY';
+    900:
+        IF sSupervisorFaultReason <> '' THEN
+            GVL_Status.g_sSupervisorState := sSupervisorFaultReason;
+        ELSE
+            GVL_Status.g_sSupervisorState := 'FAULT_UNKNOWN';
+        END_IF;
+ELSE
+    GVL_Status.g_sSupervisorState := 'FAULT_UNKNOWN_STATE';
+END_CASE;
+
+IF GVL_Status.g_bFault THEN
+    GVL_Status.g_sStatus := CONCAT('HOME_FAULT_', UINT_TO_STRING(GVL_PdoIn.g_wErrorCode));
+ELSIF GVL_Status.g_bHomingError THEN
+    GVL_Status.g_sStatus := 'HOME_HOMING_ERROR';
+ELSIF GVL_Status.g_bHomeFinished THEN
+    GVL_Status.g_sStatus := 'HOME_DONE';
+ELSIF bHomeCmdLatched THEN
+    GVL_Status.g_sStatus := 'HOME_START';
+ELSIF GVL_Status.g_bOperationEnabled THEN
+    GVL_Status.g_sStatus := 'HOME_DRIVE_ENABLED';
+ELSIF GVL_Status.g_bHomeFinishedRaw THEN
+    GVL_Status.g_sStatus := 'HOME_FINISHED_RAW_STICKY';
+ELSE
+    GVL_Status.g_sStatus := 'HOME_DRIVE_DISABLED';
+END_IF;
+
+IF GVL_Status.g_bMotionError THEN
+    GVL_Status.g_sMotionStatus := CONCAT('MOTION_ERROR_', UDINT_TO_STRING(GVL_Status.g_nMotionErrorID));
+ELSIF bSetPositionBusy THEN
+    GVL_Status.g_sMotionStatus := 'MOTION_ADOPT_ZERO';
+ELSIF bMoveAbsBusy THEN
+    GVL_Status.g_sMotionStatus := 'MOTION_MOVE_ABS';
+ELSIF bMoveVelActive THEN
+    GVL_Status.g_sMotionStatus := 'MOTION_JOG';
+ELSIF bPowerStatus THEN
+    GVL_Status.g_sMotionStatus := 'MOTION_READY';
+ELSE
+    GVL_Status.g_sMotionStatus := 'MOTION_DISABLED';
+END_IF;
+]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

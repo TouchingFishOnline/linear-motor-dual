@@ -1,0 +1,29 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.16">
+  <GVL Name="GVL_Control" Id="{3ed33aef-e3dc-4f0a-9e9c-c5b4db6951b9}">
+    <Declaration><![CDATA[{attribute 'qualified_only'}
+VAR_GLOBAL
+    // ADS request interface. The PLC supervisor owns the final drive permits.
+    g_bReqSystemEnable   : BOOL := FALSE;
+    g_bReqFaultReset     : BOOL := FALSE;
+    g_bReqStop           : BOOL := FALSE;
+    g_bReqHome           : BOOL := FALSE;
+    g_bReqAdoptHome      : BOOL := FALSE;
+    g_bReqMotionEnable   : BOOL := FALSE;
+    g_bReqJogPositive    : BOOL := FALSE;
+    g_bReqJogNegative    : BOOL := FALSE;
+    g_bReqMoveAbs        : BOOL := FALSE;
+
+    // NC motion command values for Drive_MotionMover.
+    g_rTargetPosition    : LREAL := 0.0;
+    g_rMoveVelocity      : LREAL := 1.0;
+    g_rAcceleration      : LREAL := 10.0;
+    g_rDeceleration      : LREAL := 10.0;
+    g_rJogVelocity       : LREAL := 1.0;
+    g_rStopDeceleration  : LREAL := 1000.0;
+
+    // Coordinate adopted on MotionMover after HomeMover completes homing.
+    g_rHomeAdoptPosition : LREAL := 0.0;
+END_VAR]]></Declaration>
+  </GVL>
+</TcPlcObject>
