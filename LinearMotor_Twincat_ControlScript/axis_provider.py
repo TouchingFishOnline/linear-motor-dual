@@ -198,6 +198,15 @@ class BaseAxisProvider(ABC):
             "diagnostics": self._capture_supervisor_diagnostics_backend(),
         }
 
+    def capture_nc_diagnostics(self, request_id: Optional[str] = None) -> Dict[str, object]:
+        request_id = request_id or make_id("REQ-NC-DIAG")
+        self._ensure_connected_if_needed()
+        return {
+            "request_id": request_id,
+            "status": "completed",
+            "nc_diagnostics": self._capture_nc_diagnostics_backend(),
+        }
+
     def jog_positive(self, request_id: Optional[str] = None) -> Dict[str, object]:
         return self._run_jog_command(
             request_id=request_id,
@@ -422,14 +431,32 @@ class BaseAxisProvider(ABC):
     def recover(self, request_id: Optional[str] = None) -> Dict[str, object]:
         request_id = request_id or make_id("REQ-AXIS")
         self._ensure_connected_if_needed()
-        self._emit_event("axis.recover.started", request_id=request_id, state=self.current_snapshot().state, details={})
+        before_snapshot = self.current_snapshot()
+        before_nc_diagnostics = self._capture_nc_diagnostics_backend()
+        is_17510_recovery = self._is_nc_encoder_io_error_17510(before_snapshot, before_nc_diagnostics)
+        self._emit_event(
+            "axis.recover.started",
+            request_id=request_id,
+            state=before_snapshot.state,
+            details={
+                "recovery_strategy": "NC_ENCODER_IO_ERROR_17510" if is_17510_recovery else "GENERIC_FAULT_RESET",
+                "fault_details": dict(before_snapshot.fault_details),
+            },
+        )
         with self._state_lock:
             self._recovering = True
+            if is_17510_recovery:
+                self._stop_backend()
             backend_triggered = self._recover_backend()
             fault_cleared = backend_triggered
             if backend_triggered:
                 self._fault_override = None
             self._stop_requested = False
+            if is_17510_recovery:
+                self._force_homing_required = True
+                self._explicit_homing_required = True
+                self._is_homed = False
+                self._motion_enabled = False
         recover_error: Optional[ProviderError] = None
         if fault_cleared:
             deadline = time.monotonic() + (config.RECOVER_WAIT_TIMEOUT_MS / 1000.0)
@@ -444,10 +471,18 @@ class BaseAxisProvider(ABC):
         with self._state_lock:
             self._recovering = False
         after_snapshot, _ = self._capture_snapshot(request_id=request_id, stage="after_recover", write_artifact=True)
+        after_nc_diagnostics = self._capture_nc_diagnostics_backend()
         if after_snapshot.state == AxisState.FAULTED:
             fault_cleared = False
         if not fault_cleared:
             recover_error = self._recover_error(after_snapshot, backend_triggered=backend_triggered)
+        recovery_details = self._recover_result_details(
+            before_snapshot=before_snapshot,
+            after_snapshot=after_snapshot,
+            before_nc_diagnostics=before_nc_diagnostics,
+            after_nc_diagnostics=after_nc_diagnostics,
+            is_17510_recovery=is_17510_recovery,
+        )
         result: Dict[str, object] = {
             "request_id": request_id,
             "status": "completed",
@@ -455,6 +490,7 @@ class BaseAxisProvider(ABC):
                 "state_after": after_snapshot.state.value,
                 "fault_cleared": fault_cleared,
                 "snapshot": model_to_data(after_snapshot),
+                **recovery_details,
             },
         }
         if recover_error is not None:
@@ -1124,6 +1160,50 @@ class BaseAxisProvider(ABC):
             )
         return None
 
+    def _is_nc_encoder_io_error_17510(self, snapshot: AxisSnapshot, nc_diagnostics: Dict[str, object]) -> bool:
+        return any(
+            self._as_int(value) == config.NC_ENCODER_IO_ERROR_ID
+            for value in (
+                snapshot.motion_error_id,
+                snapshot.fault_details.get("motion_error_id"),
+                snapshot.fault_details.get("axis_error_id"),
+                snapshot.fault_details.get("nc_axis_error_id"),
+                nc_diagnostics.get("axis_error_id"),
+            )
+        )
+
+    def _recover_result_details(
+        self,
+        *,
+        before_snapshot: AxisSnapshot,
+        after_snapshot: AxisSnapshot,
+        before_nc_diagnostics: Dict[str, object],
+        after_nc_diagnostics: Dict[str, object],
+        is_17510_recovery: bool,
+    ) -> Dict[str, object]:
+        if not is_17510_recovery:
+            return {"recovery_strategy": "GENERIC_FAULT_RESET"}
+        position_delta_mm = after_snapshot.position_mm - before_snapshot.position_mm
+        velocity_stopped = abs(after_snapshot.velocity_mm_s) <= config.MOTION_ACTIVE_VELOCITY_THRESHOLD_MM_S
+        return {
+            "recovery_strategy": "NC_ENCODER_IO_ERROR_17510",
+            "requires_rehome": True,
+            "resume_allowed": False,
+            "position_trusted": False,
+            "position_delta_mm": position_delta_mm,
+            "position_within_trust_tolerance": abs(position_delta_mm) <= config.NC_RECOVER_POSITION_TRUST_TOLERANCE_MM,
+            "velocity_stopped": velocity_stopped,
+            "diagnostics_available": bool(before_nc_diagnostics.get("available") or after_nc_diagnostics.get("available")),
+            "nc_diagnostics_before": before_nc_diagnostics,
+            "nc_diagnostics_after": after_nc_diagnostics,
+        }
+
+    def _as_int(self, value: object) -> Optional[int]:
+        try:
+            return int(value) if value is not None else None
+        except (TypeError, ValueError):
+            return None
+
     def _effective_timeout_ms(self, action: AxisAction, current_position_mm: float, expected_target: float) -> int:
         if action.action_type == AxisActionType.HOME:
             return action.timeout_ms
@@ -1348,6 +1428,10 @@ class BaseAxisProvider(ABC):
     def _capture_supervisor_diagnostics_backend(self) -> Dict[str, object]:
         raise NotImplementedError
 
+    @abstractmethod
+    def _capture_nc_diagnostics_backend(self) -> Dict[str, object]:
+        raise NotImplementedError
+
     def _configure_live_connection(self, ams_netid: str, port: int, target_ip: Optional[str] = None) -> None:
         del ams_netid, port, target_ip
 
@@ -1450,6 +1534,9 @@ class LiveAxisProvider(BaseAxisProvider):
 
     def _capture_supervisor_diagnostics_backend(self) -> Dict[str, object]:
         return self.controller.read_supervisor_diagnostics()
+
+    def _capture_nc_diagnostics_backend(self) -> Dict[str, object]:
+        return self.controller.read_nc_diagnostics()
 
 
 class SimAxisProvider(BaseAxisProvider):
@@ -1598,6 +1685,24 @@ class SimAxisProvider(BaseAxisProvider):
                 "g_bMotionPositionAdopted": status["motion_position_adopted"],
                 "g_bMotionBusy": status["motion_busy"],
                 "g_bMotionError": status["motion_error"],
+            },
+        }
+
+    def _capture_nc_diagnostics_backend(self) -> Dict[str, object]:
+        fault_details = self._fault_override.details if self._fault_override else {}
+        axis_error_id = int(fault_details.get("axis_error_id") or fault_details.get("motion_error_id") or 0)
+        return {
+            "available": True,
+            "connected": self._connected,
+            "state_dword": 0,
+            "axis_error_id": axis_error_id,
+            "axis_state": 0,
+            "homing_state": 0,
+            "state_flags": {
+                "homed": self._is_homed,
+                "not_moving": self._motion is None and self._jog_direction is None,
+                "io_data_invalid": axis_error_id == config.NC_ENCODER_IO_ERROR_ID,
+                "error": self._fault_override is not None,
             },
         }
 

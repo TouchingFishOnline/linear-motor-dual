@@ -35,6 +35,8 @@ function Assert-NotContains {
 }
 
 Assert-NotContains $main "OR\s+NOT\s+bPermitMotionDriveEnable" "MC_Stop still executes solely because motion permit is disabled."
+Assert-NotContains $main "NcToPlc\.StateDWord\." "NcToPlc.StateDWord is DWORD in ST; do not access it as a structured value."
+Assert-NotContains $main "NcToPlc\.State\." "NCTOPLC_AXIS_REF has no ST-visible State member; do not access NcToPlc.State.*."
 Assert-Contains $main "bMotionStopRequested\s*:\s*BOOL" "Missing explicit motion stop request helper."
 Assert-Contains $main "Execute\s*:=\s*bMotionStopRequested" "MC_Stop does not use explicit motion stop request helper."
 

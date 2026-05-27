@@ -48,6 +48,14 @@ class FakeLiveController:
         }
         self.system_enable_calls = []
         self.motion_enable_calls = []
+        self.nc_diagnostics = {
+            "available": True,
+            "state_dword": 0,
+            "axis_error_id": 0,
+            "axis_state": 0,
+            "homing_state": 0,
+            "state_flags": {},
+        }
         self.jog_positive_calls = 0
         self.jog_negative_calls = 0
         self.stop_jog_calls = 0
@@ -181,6 +189,9 @@ class FakeLiveController:
             "control": {"g_bReqSystemEnable": self.system_enable_calls[-1] if self.system_enable_calls else False},
             "status": {"g_sSupervisorState": self.feedback["supervisor_state"]},
         }
+
+    def read_nc_diagnostics(self) -> dict:
+        return dict(self.nc_diagnostics)
 
     def enable_axis(self) -> bool:
         return True
@@ -473,6 +484,51 @@ class SimAxisProviderTests(unittest.TestCase):
             self.assertEqual(provider.current_snapshot().state.value, "FAULTED")
         finally:
             temp_dir.cleanup()
+
+
+class LiveAxisProvider17510RecoveryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.controller = FakeLiveController()
+        self.provider = LiveAxisProvider(controller=self.controller, artifact_root=self.temp_dir.name, auto_connect=False)
+        self.provider.connect()
+
+    def tearDown(self) -> None:
+        self.temp_dir.cleanup()
+
+    def test_17510_recover_clears_fault_but_requires_rehome_and_blocks_resume(self) -> None:
+        self.controller.feedback.update(
+            {
+                "connected": True,
+                "fault_present": True,
+                "fault_message": "NC encoder I/O error 17510",
+                "fault_details": {"motion_error_id": 17510, "axis_error_id": 17510},
+                "motion_error": True,
+                "motion_error_id": 17510,
+                "controller_homed": True,
+                "home_done_latched": True,
+                "motion_position_adopted": True,
+                "supervisor_state": "MOTION_READY",
+            }
+        )
+        self.controller.nc_diagnostics = {
+            "available": True,
+            "state_dword": 0xC0000007,
+            "axis_error_id": 17510,
+            "axis_state": 0,
+            "homing_state": 0,
+            "state_flags": {"homed": True, "not_moving": True, "io_data_invalid": True, "error": True},
+        }
+
+        result = self.provider.recover(request_id="REQ-17510")
+
+        self.assertTrue(result["result"]["fault_cleared"])
+        self.assertEqual(result["result"]["recovery_strategy"], "NC_ENCODER_IO_ERROR_17510")
+        self.assertTrue(result["result"]["requires_rehome"])
+        self.assertFalse(result["result"]["resume_allowed"])
+        self.assertFalse(result["result"]["position_trusted"])
+        self.assertEqual(result["result"]["state_after"], "HOMING_REQUIRED")
+        self.assertEqual(self.provider.current_snapshot().state.value, "HOMING_REQUIRED")
 
     def test_effective_timeout_scales_for_default_timeout(self) -> None:
         action = {

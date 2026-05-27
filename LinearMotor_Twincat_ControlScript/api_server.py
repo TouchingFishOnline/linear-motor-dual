@@ -210,6 +210,10 @@ def create_app(provider: Optional[BaseAxisProvider] = None) -> FastAPI:
     def get_supervisor_diagnostics(request_id: Optional[str] = None) -> dict:
         return app.state.provider.capture_supervisor_diagnostics(request_id=request_id)
 
+    @app.get("/api/v1/nc-diagnostics")
+    def get_nc_diagnostics(request_id: Optional[str] = None) -> dict:
+        return app.state.provider.capture_nc_diagnostics(request_id=request_id)
+
     def _enable_feedback(provider, snapshot, *, request_id: str, command_symbol: str, requested_enabled: bool, accepted: bool) -> dict:
         diagnostics = provider.capture_supervisor_diagnostics(request_id=f"{request_id}-diag")
         control = diagnostics.get("diagnostics", {}).get("control", {})

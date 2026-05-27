@@ -54,6 +54,10 @@ class FakePlc:
             "GVL_Status.g_rMotionActualVelocity": 1.2,
             "GVL_Status.g_sSupervisorState": "MOTION_READY",
             "GVL_Status.g_sMotionStatus": "MOTION_READY",
+            "GVL_Axis.gAxisMotion.NcToPlc.StateDWord": 0,
+            "GVL_Axis.gAxisMotion.NcToPlc.AxisState": 0,
+            "GVL_Axis.gAxisMotion.NcToPlc.HomingState": 0,
+            "GVL_Axis.gAxisMotion.NcToPlc.ErrorCode": 0,
         }
 
     def open(self) -> None:
@@ -171,6 +175,7 @@ class StringFallbackPlc(FakePlc):
 
 class FakePyadsModule:
     PLCTYPE_BOOL = object()
+    PLCTYPE_DWORD = object()
     PLCTYPE_LREAL = object()
     PLCTYPE_UDINT = object()
     PLCTYPE_UINT = object()
@@ -329,6 +334,28 @@ class TwinCatSupervisorControllerTests(unittest.TestCase):
         self.assertTrue(diagnostics["control"]["g_bReqSystemEnable"])
         self.assertEqual(diagnostics["status"]["g_sSupervisorState"], "MOTION_READY")
         self.assertIn("g_bPermitHomeDriveEnable", diagnostics["status"])
+
+    def test_nc_diagnostics_reads_raw_state_dword_and_decodes_flags(self) -> None:
+        self.fake_plc.values.update(
+            {
+                "GVL_Axis.gAxisMotion.NcToPlc.StateDWord": 0xC0000007,
+                "GVL_Axis.gAxisMotion.NcToPlc.AxisState": 0,
+                "GVL_Axis.gAxisMotion.NcToPlc.HomingState": 0,
+                "GVL_Axis.gAxisMotion.NcToPlc.ErrorCode": 17510,
+            }
+        )
+        self.assertTrue(self.controller.connect())
+
+        diagnostics = self.controller.read_nc_diagnostics()
+
+        self.assertTrue(diagnostics["available"])
+        self.assertEqual(diagnostics["axis_error_id"], 17510)
+        self.assertEqual(diagnostics["state_dword"], 0xC0000007)
+        self.assertTrue(diagnostics["state_flags"]["operational"])
+        self.assertTrue(diagnostics["state_flags"]["homed"])
+        self.assertTrue(diagnostics["state_flags"]["not_moving"])
+        self.assertTrue(diagnostics["state_flags"]["io_data_invalid"])
+        self.assertTrue(diagnostics["state_flags"]["error"])
 
     def test_string_read_falls_back_to_raw_bytes_when_typed_read_fails(self) -> None:
         controller = TwinCatSupervisorController(pyads_module=FakePyadsModule(StringFallbackPlc()))

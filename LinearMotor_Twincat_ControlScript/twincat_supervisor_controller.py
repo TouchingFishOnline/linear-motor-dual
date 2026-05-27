@@ -25,6 +25,7 @@ except Exception:
 
 class _UnavailablePyadsModule:
     PLCTYPE_BOOL = object()
+    PLCTYPE_DWORD = object()
     PLCTYPE_LREAL = object()
     PLCTYPE_UDINT = object()
     PLCTYPE_UINT = object()
@@ -91,6 +92,51 @@ class TwinCatSupervisorController:
         "g_rMotionActualVelocity": "lreal",
         "g_sSupervisorState": "string80",
         "g_sMotionStatus": "string80",
+    }
+
+    OPTIONAL_STATUS_TYPES = {
+        "g_bPowerStatus": "bool",
+        "g_bStopBusy": "bool",
+        "g_bStopActive": "bool",
+        "g_bMoveAbsBusy": "bool",
+        "g_bMoveVelBusy": "bool",
+        "g_bMoveVelActive": "bool",
+        "g_bSetPositionBusy": "bool",
+        "g_bAxisError": "bool",
+        "g_nPowerErrorID": "udint",
+        "g_nStopErrorID": "udint",
+        "g_nMoveAbsErrorID": "udint",
+        "g_nMoveVelErrorID": "udint",
+        "g_nSetPositionErrorID": "udint",
+        "g_nAxisErrorID": "udint",
+        "g_nSupervisorFaultCode": "udint",
+        "g_sSupervisorFaultReason": "string80",
+    }
+
+    NC_DIAGNOSTIC_SYMBOLS = {
+        "state_dword": ("GVL_Axis.gAxisMotion.NcToPlc.StateDWord", "dword"),
+        "axis_error_id": ("GVL_Axis.gAxisMotion.NcToPlc.ErrorCode", "udint"),
+        "axis_state": ("GVL_Axis.gAxisMotion.NcToPlc.AxisState", "udint"),
+        "homing_state": ("GVL_Axis.gAxisMotion.NcToPlc.HomingState", "udint"),
+    }
+
+    NC_STATE_DWORD_FLAGS = {
+        "operational": 0,
+        "homed": 1,
+        "not_moving": 2,
+        "in_position_area": 3,
+        "in_target_position": 4,
+        "has_job": 8,
+        "positive_direction": 9,
+        "negative_direction": 10,
+        "homing_busy": 11,
+        "constant_velocity": 12,
+        "soft_limit_min_exceeded": 26,
+        "soft_limit_max_exceeded": 27,
+        "drive_device_error": 28,
+        "motion_commands_locked": 29,
+        "io_data_invalid": 30,
+        "error": 31,
     }
 
     HOME_LATCH_TIMEOUT_S = 2.0
@@ -173,6 +219,17 @@ class TwinCatSupervisorController:
                 "homing_error": homing_error,
                 "interlock_fault": interlock_fault,
             }
+            nc_diagnostics = self.read_nc_diagnostics()
+            if nc_diagnostics.get("available"):
+                fault_details.update(
+                    {
+                        "axis_error_id": int(nc_diagnostics.get("axis_error_id") or 0),
+                        "nc_state_dword": int(nc_diagnostics.get("state_dword") or 0),
+                        "nc_axis_state": int(nc_diagnostics.get("axis_state") or 0),
+                        "nc_homing_state": int(nc_diagnostics.get("homing_state") or 0),
+                        "nc_state_flags": dict(nc_diagnostics.get("state_flags") or {}),
+                    }
+                )
             feedback = {
                 "connected": True,
                 "position_mm": position_mm,
@@ -223,6 +280,22 @@ class TwinCatSupervisorController:
             "control": control,
             "status": self._read_status_values(),
         }
+
+    def read_nc_diagnostics(self) -> Dict[str, Any]:
+        if not self.is_connected or self._plc is None:
+            return {"available": False, "connected": False, "state_flags": {}}
+        diagnostics: Dict[str, Any] = {"available": False, "connected": True, "state_flags": {}}
+        for key, (symbol, type_name) in self.NC_DIAGNOSTIC_SYMBOLS.items():
+            ok, value = self._try_read_symbol(symbol, type_name)
+            if ok:
+                diagnostics[key] = int(value or 0)
+                diagnostics["available"] = True
+            else:
+                diagnostics[key] = None
+        state_dword = diagnostics.get("state_dword")
+        if state_dword is not None:
+            diagnostics["state_flags"] = self._decode_nc_state_dword(int(state_dword))
+        return diagnostics
 
     def set_system_enable(self, enabled: bool) -> bool:
         return self._write_bool("g_bReqSystemEnable", enabled)
@@ -433,12 +506,20 @@ class TwinCatSupervisorController:
         }
 
     def _read_status_values(self) -> Dict[str, Any]:
-        return {var_name: self._read_typed_status(var_name, type_name) for var_name, type_name in self.STATUS_TYPES.items()}
+        status = {var_name: self._read_typed_status(var_name, type_name) for var_name, type_name in self.STATUS_TYPES.items()}
+        for var_name, type_name in self.OPTIONAL_STATUS_TYPES.items():
+            ok, value = self._try_read_symbol(self._status_symbol(var_name), type_name)
+            if ok:
+                status[var_name] = value
+        return status
 
     def _read_typed_status(self, var_name: str, type_name: str) -> Any:
         symbol = self._status_symbol(var_name)
         if type_name == "bool":
             return self._plc.read_by_name(symbol, self._pyads.PLCTYPE_BOOL)
+        if type_name == "dword":
+            plc_type = getattr(self._pyads, "PLCTYPE_DWORD", self._pyads.PLCTYPE_UDINT)
+            return self._plc.read_by_name(symbol, plc_type)
         if type_name == "lreal":
             return self._plc.read_by_name(symbol, self._pyads.PLCTYPE_LREAL)
         if type_name == "udint":
@@ -454,6 +535,40 @@ class TwinCatSupervisorController:
         if type_name == "string100":
             return self._read_tc_string(symbol, 100)
         raise ValueError(f"Unsupported PLC type name: {type_name}")
+
+    def _try_read_symbol(self, symbol: str, type_name: str) -> tuple[bool, Any]:
+        try:
+            return True, self._read_symbol(symbol, type_name)
+        except Exception:
+            return False, None
+
+    def _read_symbol(self, symbol: str, type_name: str) -> Any:
+        if type_name == "bool":
+            return self._plc.read_by_name(symbol, self._pyads.PLCTYPE_BOOL)
+        if type_name == "dword":
+            plc_type = getattr(self._pyads, "PLCTYPE_DWORD", self._pyads.PLCTYPE_UDINT)
+            return self._plc.read_by_name(symbol, plc_type)
+        if type_name == "lreal":
+            return self._plc.read_by_name(symbol, self._pyads.PLCTYPE_LREAL)
+        if type_name == "udint":
+            return self._plc.read_by_name(symbol, self._pyads.PLCTYPE_UDINT)
+        if type_name == "uint":
+            return self._plc.read_by_name(symbol, self._pyads.PLCTYPE_UINT)
+        if type_name == "dint":
+            return self._plc.read_by_name(symbol, self._pyads.PLCTYPE_DINT)
+        if type_name == "sint":
+            return self._plc.read_by_name(symbol, self._pyads.PLCTYPE_SINT)
+        if type_name == "string80":
+            return self._read_tc_string(symbol, 80)
+        if type_name == "string100":
+            return self._read_tc_string(symbol, 100)
+        raise ValueError(f"Unsupported PLC type name: {type_name}")
+
+    def _decode_nc_state_dword(self, state_dword: int) -> Dict[str, bool]:
+        return {
+            flag_name: bool(state_dword & (1 << bit_index))
+            for flag_name, bit_index in self.NC_STATE_DWORD_FLAGS.items()
+        }
 
     def _fault_message(self, status: Dict[str, Any], fault_present: bool) -> str:
         if not fault_present:

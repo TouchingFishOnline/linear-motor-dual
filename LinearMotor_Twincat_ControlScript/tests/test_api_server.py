@@ -191,6 +191,14 @@ class ApiServerTests(unittest.TestCase):
         self.assertIn("control", response.json()["diagnostics"])
         self.assertIn("status", response.json()["diagnostics"])
 
+    def test_nc_diagnostics_endpoint_is_additive(self) -> None:
+        response = self.client.get("/api/v1/nc-diagnostics", params={"request_id": "REQ-NC-DIAG"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["request_id"], "REQ-NC-DIAG")
+        self.assertIn("nc_diagnostics", response.json())
+        self.assertIn("available", response.json()["nc_diagnostics"])
+
     def test_web_ui_route(self) -> None:
         response = self.client.get("/ui")
 
